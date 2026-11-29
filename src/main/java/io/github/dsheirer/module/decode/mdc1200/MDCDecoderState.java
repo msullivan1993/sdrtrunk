@@ -31,7 +31,6 @@ import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.module.decode.DecoderType;
 import io.github.dsheirer.module.decode.event.DecodeEventType;
 import io.github.dsheirer.module.decode.mdc1200.identifier.MDC1200Identifier;
-import io.github.dsheirer.module.decode.mdc1200.identifier.MDC1200RadioIdentifier;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -68,7 +67,6 @@ public class MDCDecoderState extends DecoderState
     {
         if(message instanceof MDCMessage mdc && mdc.isValid())
         {
-
             mIdents.add(mdc.getFromIdentifier());
 
             //Attach the unit ID of a PTT ID (pre or post) or emergency to the current call as the calling radio.  The
@@ -81,7 +79,7 @@ public class MDCDecoderState extends DecoderState
                 mdc.getFromIdentifier().getValue() > 0)
             {
                 getIdentifierCollection().remove(IdentifierClass.USER, Form.RADIO, Role.FROM);
-                getIdentifierCollection().update(MDC1200RadioIdentifier.createFrom(mdc.getFromIdentifier().getValue(),
+                getIdentifierCollection().update(MDC1200Identifier.createFrom(mdc.getFromIdentifier().getValue(),
                     messageType == MDCMessageType.EMERGENCY || mdc.isEmergency()));
             }
 
