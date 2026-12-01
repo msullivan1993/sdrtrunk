@@ -22,6 +22,7 @@ package io.github.dsheirer.gui.playlist.channel;
 import com.google.common.base.Joiner;
 import io.github.dsheirer.alias.Alias;
 import io.github.dsheirer.alias.AliasListConfiguration;
+import io.github.dsheirer.alias.AliasModel;
 import io.github.dsheirer.controller.channel.Channel;
 import io.github.dsheirer.gui.control.AccessibilityUtil;
 import io.github.dsheirer.gui.playlist.IAliasListRefreshListener;
@@ -604,7 +605,8 @@ public class ChannelEditor extends SplitPane implements IFilterProcessor, IAlias
     private void deleteChannel(Channel channel)
     {
         String aliasListName = channel.getAliasListName();
-        boolean hasList = aliasListName != null && !aliasListName.isEmpty();
+        boolean hasList = aliasListName != null && !aliasListName.isEmpty() &&
+            !aliasListName.equals(AliasModel.NO_ALIAS_LIST);
         List<Channel> otherChannels = AliasListCleanup.getOtherChannels(aliasListName, channel,
             mPlaylistManager.getChannelModel().getChannels());
         List<Alias> listAliases = AliasListCleanup.getAliases(aliasListName,
