@@ -29,6 +29,7 @@ import io.github.dsheirer.libusb.UsbHotplugListener;
 import io.github.dsheirer.libusb.UsbLogLevel;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.settings.source.ChannelizerType;
+import io.github.dsheirer.settings.source.TunerAllocationMode;
 import io.github.dsheirer.sdrplay.DeviceInfo;
 import io.github.dsheirer.sdrplay.SDRplay;
 import io.github.dsheirer.sdrplay.SDRplayException;
@@ -38,6 +39,7 @@ import io.github.dsheirer.source.config.SourceConfigTuner;
 import io.github.dsheirer.source.config.SourceConfigTunerMultipleFrequency;
 import io.github.dsheirer.source.config.SourceConfiguration;
 import io.github.dsheirer.source.mixer.MixerManager;
+import io.github.dsheirer.source.tuner.Tuner;
 import io.github.dsheirer.source.tuner.TunerClass;
 import io.github.dsheirer.source.tuner.TunerFactory;
 import io.github.dsheirer.source.tuner.TunerType;
@@ -625,6 +627,60 @@ public class TunerManager implements IDiscoveredTunerStatusListener
     }
 
     /**
+     * Orders the available tuners for automatic channel allocation according to the tuner allocation mode.
+     *
+     * ANY: discovery order (legacy).  PREFER_LIMITED: frequency-limited tuners first (discovery order within each
+     * group), then unlimited tuners.  LIMITED_ONLY: frequency-limited tuners only, unless no available tuner has
+     * frequency limits, in which case all tuners are offered so that a setup without limits keeps working.
+     *
+     * Note: an idle unlimited tuner can retune to any frequency, so under ANY it accepts any channel that a busy
+     * frequency-limited tuner can't fit within its current bandwidth, and it wins outright when it is earlier in
+     * discovery order.  That is how a control channel ends up on a newly enabled spare tuner.
+     *
+     * @param mode tuner allocation mode
+     * @return ordered candidate tuners
+     */
+    private List<DiscoveredTuner> getAllocationCandidates(TunerAllocationMode mode)
+    {
+        List<DiscoveredTuner> available = mDiscoveredTunerModel.getAvailableTuners();
+
+        if(mode == null || mode == TunerAllocationMode.ANY || available.size() < 2)
+        {
+            return available;
+        }
+
+        List<DiscoveredTuner> limited = new ArrayList<>();
+        List<DiscoveredTuner> unlimited = new ArrayList<>();
+
+        for(DiscoveredTuner discoveredTuner: available)
+        {
+            Tuner tuner = discoveredTuner.getTuner();
+
+            if(tuner != null && tuner.getTunerController().hasFrequencyLimits())
+            {
+                limited.add(discoveredTuner);
+            }
+            else
+            {
+                unlimited.add(discoveredTuner);
+            }
+        }
+
+        if(limited.isEmpty())
+        {
+            return available;
+        }
+
+        if(mode == TunerAllocationMode.LIMITED_ONLY)
+        {
+            return limited;
+        }
+
+        limited.addAll(unlimited);
+        return limited;
+    }
+
+    /**
      * Iterates current available tuners to get a tuner channel source for the specified frequency and bandwidth
      * @param tunerChannel requested
      * @param channelSpecification from the decoder
@@ -671,7 +727,8 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                         preferredTuner + "] - searching for another tuner");
             }
 
-            Iterator<DiscoveredTuner> it = mDiscoveredTunerModel.getAvailableTuners().iterator();
+            TunerAllocationMode mode = mSettings.getTunerSettings().getTunerAllocationMode();
+            Iterator<DiscoveredTuner> it = getAllocationCandidates(mode).iterator();
 
             while(it.hasNext() && source == null)
             {
@@ -689,6 +746,14 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                             source.setTunerName(discoveredTuner.getTuner().getPreferredName());
                             source.setNoiseFloorEstimator(discoveredTuner.getTuner().getTunerController()
                                 .getNoiseFloorEstimator());
+
+                            if(mode == TunerAllocationMode.PREFER_LIMITED &&
+                               !discoveredTuner.getTuner().getTunerController().hasFrequencyLimits())
+                            {
+                                mLog.info("Tuner Allocation - channel [" + tunerChannel.getFrequency() +
+                                    "] allocated to unlimited tuner [" + discoveredTuner.getTuner().getPreferredName() +
+                                    "] - no frequency-limited tuner could source it");
+                            }
                         }
                     }
                     catch(Exception e)

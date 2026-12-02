@@ -805,7 +805,7 @@ public abstract class TunerEditor<T extends Tuner,C extends TunerConfiguration> 
         if(hasTuner())
         {
             TunerController controller = getTuner().getTunerController();
-            controller.setFrequencyExtents(minimum, maximum);
+            controller.setFrequencyLimits(minimum, maximum);
             getFrequencyControl().setRange(minimum, maximum);
 
             try

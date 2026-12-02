@@ -24,6 +24,7 @@ import io.github.dsheirer.gui.settings.SettingsPageType;
 import io.github.dsheirer.gui.settings.SettingsSection;
 import io.github.dsheirer.settings.Settings;
 import io.github.dsheirer.settings.source.ChannelizerType;
+import io.github.dsheirer.settings.source.TunerAllocationMode;
 import io.github.dsheirer.settings.source.TunerSettings;
 import javafx.scene.Node;
 import javafx.scene.control.Alert;
@@ -39,10 +40,19 @@ public class TunerSettingsPage extends SettingsPage
         "This channelizer is more efficient when decoding 3 or more channels.";
     private static final String HELP_TEXT_HETERODYNE = "Heterodyne processes each channel on-demand.  This " +
         "channelizer may work better for computers with constrained resources when processing a small number of channels.";
+    private static final String HELP_TEXT_ALLOCATION_ANY = "Any available tuner (default) tries tuners in discovery " +
+        "order.  An idle tuner without frequency limits can pick up channels that a frequency-limited tuner could host.";
+    private static final String HELP_TEXT_ALLOCATION_PREFER = "Prefer frequency-limited tuners tries tuners that have " +
+        "Min/Max frequency limits set in the tuner editor first, and only falls back to an unlimited tuner when no " +
+        "limited tuner can source the channel.";
+    private static final String HELP_TEXT_ALLOCATION_ONLY = "Frequency-limited tuners only never auto-assigns channels " +
+        "to unlimited tuners, keeping them free for manual tuning.  Channels that name an unlimited tuner as their " +
+        "preferred tuner can still use it.  If no tuner has limits, all tuners are used.";
 
     private TunerSettings mTunerSettings;
     private ChoiceBox<ChannelizerType> mChannelizerTypeChoiceBox;
     private ChoiceBox<RspDuoSelectionMode> mRspDuoTunerModeChoiceBox;
+    private ChoiceBox<TunerAllocationMode> mTunerAllocationModeChoiceBox;
 
     public TunerSettingsPage(Settings settings)
     {
@@ -54,6 +64,12 @@ public class TunerSettingsPage extends SettingsPage
             .defaultValue(getChannelizerTypeChoiceBox().valueProperty(), TunerSettings.DEFAULT_CHANNELIZER_TYPE,
                 getChannelizerTypeChoiceBox()::setValue)
             .help(HELP_TEXT_POLYPHASE).help(HELP_TEXT_HETERODYNE);
+
+        SettingsSection allocation = addSection("Channel Allocation");
+        allocation.addRow("Tuner allocation", getTunerAllocationModeChoiceBox())
+            .defaultValue(getTunerAllocationModeChoiceBox().valueProperty(), TunerSettings.DEFAULT_TUNER_ALLOCATION_MODE,
+                getTunerAllocationModeChoiceBox()::setValue)
+            .help(HELP_TEXT_ALLOCATION_ANY).help(HELP_TEXT_ALLOCATION_PREFER).help(HELP_TEXT_ALLOCATION_ONLY);
 
         SettingsSection rspDuo = addSection("SDRplay RSPduo");
         rspDuo.addRow("RSPduo selection mode", getRspDuoTunerModeChoiceBox()).requiresRestart()
@@ -86,6 +102,28 @@ public class TunerSettingsPage extends SettingsPage
         }
 
         return mChannelizerTypeChoiceBox;
+    }
+
+    /**
+     * Tuner allocation mode.  Applies to the next channel allocation, so no restart is required.  Channels already
+     * running on a tuner are not moved.
+     */
+    private ChoiceBox<TunerAllocationMode> getTunerAllocationModeChoiceBox()
+    {
+        if(mTunerAllocationModeChoiceBox == null)
+        {
+            mTunerAllocationModeChoiceBox = new ChoiceBox<>();
+            mTunerAllocationModeChoiceBox.getItems().addAll(TunerAllocationMode.values());
+            mTunerAllocationModeChoiceBox.getSelectionModel().select(mTunerSettings.getTunerAllocationMode());
+            mTunerAllocationModeChoiceBox.valueProperty().addListener((observable, oldValue, newValue) -> {
+                if(newValue != null && newValue != mTunerSettings.getTunerAllocationMode())
+                {
+                    mTunerSettings.setTunerAllocationMode(newValue);
+                }
+            });
+        }
+
+        return mTunerAllocationModeChoiceBox;
     }
 
     private ChoiceBox<RspDuoSelectionMode> getRspDuoTunerModeChoiceBox()
