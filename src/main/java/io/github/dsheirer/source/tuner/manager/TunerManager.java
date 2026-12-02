@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2025 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -59,7 +59,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,6 +75,7 @@ public class TunerManager implements IDiscoveredTunerStatusListener
 {
     private static final Logger mLog = LoggerFactory.getLogger(TunerManager.class);
     private final Settings mSettings;
+    private final Set<String> mLoggedUnlimitedAllocations = ConcurrentHashMap.newKeySet();
     private final DiscoveredTunerModel mDiscoveredTunerModel;
     private final TunerConfigurationManager mTunerConfigurationManager;
     /**
@@ -635,56 +639,88 @@ public class TunerManager implements IDiscoveredTunerStatusListener
     }
 
     /**
+     * Logs the first allocation of each frequency to each unlimited tuner, under the PREFER_LIMITED allocation mode.
+     * Repeat allocations (e.g. trunking traffic channels) are not logged again so that a busy system doesn't flood
+     * the log.  The set is bounded by the number of distinct tuner and frequency combinations.
+     * @param tunerName of the unlimited tuner
+     * @param frequency of the allocated channel
+     */
+    private void logUnlimitedTunerAllocation(String tunerName, long frequency)
+    {
+        if(mLoggedUnlimitedAllocations.add(tunerName + "|" + frequency))
+        {
+            mLog.info("Tuner Allocation - channel [" + frequency + "] allocated to unlimited tuner [" + tunerName +
+                "] - no frequency-limited tuner could source it.  Further allocations of this frequency to this " +
+                "tuner will not be logged.");
+        }
+    }
+
+    /**
      * Orders the available tuners for automatic channel allocation according to the tuner allocation mode.
-     *
-     * ANY: discovery order (legacy).  PREFER_LIMITED: frequency-limited tuners first (discovery order within each
-     * group), then unlimited tuners.  LIMITED_ONLY: frequency-limited tuners only, unless no available tuner has
-     * frequency limits, in which case all tuners are offered so that a setup without limits keeps working.
-     *
-     * Note: an idle unlimited tuner can retune to any frequency, so under ANY it accepts any channel that a busy
-     * frequency-limited tuner can't fit within its current bandwidth, and it wins outright when it is earlier in
-     * discovery order.  That is how a control channel ends up on a newly enabled spare tuner.
-     *
      * @param mode tuner allocation mode
      * @return ordered candidate tuners
      */
     private List<DiscoveredTuner> getAllocationCandidates(TunerAllocationMode mode)
     {
-        List<DiscoveredTuner> available = mDiscoveredTunerModel.getAvailableTuners();
+        return orderForAllocation(mDiscoveredTunerModel.getAvailableTuners(), mode, TunerManager::isFrequencyLimited);
+    }
 
-        if(mode == null || mode == TunerAllocationMode.ANY || available.size() < 2)
+    /**
+     * Indicates if the discovered tuner currently has a tuner with frequency limits applied.
+     */
+    private static boolean isFrequencyLimited(DiscoveredTuner discoveredTuner)
+    {
+        Tuner tuner = discoveredTuner.getTuner();
+        return tuner != null && tuner.getTunerController().hasFrequencyLimits();
+    }
+
+    /**
+     * Orders candidate tuners for automatic channel allocation.
+     *
+     * ANY: unchanged (discovery order).  PREFER_LIMITED: frequency-limited tuners first, then unlimited tuners, each
+     * group in its original order.  LIMITED_ONLY: frequency-limited tuners only, unless none of the candidates are
+     * frequency-limited, in which case all candidates are returned so that a setup without limits keeps working.
+     *
+     * An idle unlimited tuner can retune to any frequency, so in discovery order it accepts any channel that a busy
+     * frequency-limited tuner can't fit within its current bandwidth.
+     *
+     * @param candidates in discovery order
+     * @param mode tuner allocation mode, null is treated as ANY
+     * @param isLimited predicate that identifies frequency-limited candidates
+     * @return ordered candidates
+     */
+    static <T> List<T> orderForAllocation(List<T> candidates, TunerAllocationMode mode, Predicate<T> isLimited)
+    {
+        if(mode == null || mode == TunerAllocationMode.ANY || candidates.isEmpty())
         {
-            return available;
+            return candidates;
         }
 
-        List<DiscoveredTuner> limited = new ArrayList<>();
-        List<DiscoveredTuner> unlimited = new ArrayList<>();
+        List<T> limited = new ArrayList<>();
+        List<T> unlimited = new ArrayList<>();
 
-        for(DiscoveredTuner discoveredTuner: available)
+        for(T candidate: candidates)
         {
-            Tuner tuner = discoveredTuner.getTuner();
-
-            if(tuner != null && tuner.getTunerController().hasFrequencyLimits())
+            if(isLimited.test(candidate))
             {
-                limited.add(discoveredTuner);
+                limited.add(candidate);
             }
             else
             {
-                unlimited.add(discoveredTuner);
+                unlimited.add(candidate);
             }
         }
 
         if(limited.isEmpty())
         {
-            return available;
+            return candidates;
         }
 
-        if(mode == TunerAllocationMode.LIMITED_ONLY)
+        if(mode == TunerAllocationMode.PREFER_LIMITED)
         {
-            return limited;
+            limited.addAll(unlimited);
         }
 
-        limited.addAll(unlimited);
         return limited;
     }
 
@@ -755,12 +791,10 @@ public class TunerManager implements IDiscoveredTunerStatusListener
                             source.setNoiseFloorEstimator(discoveredTuner.getTuner().getTunerController()
                                 .getNoiseFloorEstimator());
 
-                            if(mode == TunerAllocationMode.PREFER_LIMITED &&
-                               !discoveredTuner.getTuner().getTunerController().hasFrequencyLimits())
+                            if(mode == TunerAllocationMode.PREFER_LIMITED && !isFrequencyLimited(discoveredTuner))
                             {
-                                mLog.info("Tuner Allocation - channel [" + tunerChannel.getFrequency() +
-                                    "] allocated to unlimited tuner [" + discoveredTuner.getTuner().getPreferredName() +
-                                    "] - no frequency-limited tuner could source it");
+                                logUnlimitedTunerAllocation(discoveredTuner.getTuner().getPreferredName(),
+                                    tunerChannel.getFrequency());
                             }
                         }
                     }

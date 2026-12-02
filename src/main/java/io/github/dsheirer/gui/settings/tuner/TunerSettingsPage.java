@@ -32,7 +32,7 @@ import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
 
 /**
- * Tuner settings: the channelizer type and the RSPduo selection mode
+ * Tuner settings: the channelizer type, the tuner allocation mode and the RSPduo selection mode
  */
 public class TunerSettingsPage extends SettingsPage
 {
@@ -42,12 +42,13 @@ public class TunerSettingsPage extends SettingsPage
         "channelizer may work better for computers with constrained resources when processing a small number of channels.";
     private static final String HELP_TEXT_ALLOCATION_ANY = "Any available tuner (default) tries tuners in discovery " +
         "order.  An idle tuner without frequency limits can pick up channels that a frequency-limited tuner could host.";
-    private static final String HELP_TEXT_ALLOCATION_PREFER = "Prefer frequency-limited tuners tries tuners that have " +
-        "Min/Max frequency limits set in the tuner editor first, and only falls back to an unlimited tuner when no " +
-        "limited tuner can source the channel.";
+    private static final String HELP_TEXT_ALLOCATION_PREFER = "Prefer frequency-limited tuners tries tuners whose " +
+        "Min/Max frequency limits (tuner editor) cover half or less of the tuner's range first, and only falls back " +
+        "to an unlimited tuner when no limited tuner can source the channel.";
     private static final String HELP_TEXT_ALLOCATION_ONLY = "Frequency-limited tuners only never auto-assigns channels " +
         "to unlimited tuners, keeping them free for manual tuning.  Channels that name an unlimited tuner as their " +
-        "preferred tuner can still use it.  If no tuner has limits, all tuners are used.";
+        "preferred tuner can still use it.  If no tuner has limits, all tuners are used.  Channels already running " +
+        "are not moved when this setting changes.";
 
     private TunerSettings mTunerSettings;
     private ChoiceBox<ChannelizerType> mChannelizerTypeChoiceBox;
