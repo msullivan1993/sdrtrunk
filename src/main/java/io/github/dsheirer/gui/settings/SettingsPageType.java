@@ -50,7 +50,7 @@ public enum SettingsPageType
         context -> new PerformanceSettingsPage(context.settings(), context.channelProcessingManager())),
 
     TUNERS(Group.RADIO, "Tuners", FontAwesome.SIGNAL,
-        "How tuner samples are divided into channels, and tuner specific options.",
+        "How tuner samples are divided into channels, which tuners channels use, and tuner specific options.",
         context -> new TunerSettingsPage(context.settings())),
     AUDIO_CODECS(Group.RADIO, "Audio Codecs", FontAwesome.CUBES,
         "The JMBE library that decodes digital voice audio.",
