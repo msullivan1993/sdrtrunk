@@ -544,6 +544,49 @@ public class AliasList
         return Collections.emptyList();
     }
 
+    /**
+     * Alias for a talkgroup that is identified by its stored values instead of an identifier instance, for example a
+     * talkgroup from the call database.
+     * @param protocol of the talkgroup
+     * @param value of the talkgroup
+     * @param fullyQualifiedAddress (wacn.system.id) of a fully qualified talkgroup, or null
+     * @return alias or null
+     */
+    public Alias getTalkgroupAlias(Protocol protocol, int value, String fullyQualifiedAddress)
+    {
+        return getTalkgroupAlias(protocol, value, fullyQualifiedAddress, 0);
+    }
+
+    /**
+     * Alias for a talkgroup that is identified by its stored values instead of an identifier instance, for example a
+     * talkgroup from the call database.
+     * @param protocol of the talkgroup
+     * @param value of the talkgroup
+     * @param fullyQualifiedAddress (wacn.system.id) of a fully qualified talkgroup, or null
+     * @param timeslot of the call (DMR), or 0: an alias limited to that timeslot takes precedence over an alias for any
+     * timeslot.
+     * @return alias or null
+     */
+    public Alias getTalkgroupAlias(Protocol protocol, int value, String fullyQualifiedAddress, int timeslot)
+    {
+        TalkgroupAliasList talkgroupAliasList = protocol != null ? mTalkgroupProtocolMap.get(protocol) : null;
+        return talkgroupAliasList != null ? talkgroupAliasList.getAlias(value, fullyQualifiedAddress, timeslot) : null;
+    }
+
+    /**
+     * Alias for a radio that is identified by its stored values instead of an identifier instance, for example a
+     * radio from the call database.
+     * @param protocol of the radio
+     * @param value of the radio
+     * @param fullyQualifiedAddress (wacn.system.id) of a fully qualified radio, or null
+     * @return alias or null
+     */
+    public Alias getRadioAlias(Protocol protocol, int value, String fullyQualifiedAddress)
+    {
+        RadioAliasList radioAliasList = protocol != null ? mRadioProtocolMap.get(protocol) : null;
+        return radioAliasList != null ? radioAliasList.getAlias(value, fullyQualifiedAddress) : null;
+    }
+
     private static List<Alias> toList(Alias alias)
     {
         if(alias != null)
@@ -686,7 +729,7 @@ public class AliasList
             //Attempt to do a fully qualified identifier match only
             if(identifier instanceof FullyQualifiedTalkgroupIdentifier fqti)
             {
-                return mFullyQualifiedTalkgroupAliasMap.get(fqti.getFullyQualifiedTalkgroupAddress());
+                return getAlias(fqti.getValue(), fqti.getFullyQualifiedTalkgroupAddress());
             }
 
             //Match a TETRA network specific alias first
@@ -701,13 +744,43 @@ public class AliasList
                 }
             }
 
-            //Attempt to match the talkgroup value
-            int value = identifier.getValue();
+            int timeslot = identifier instanceof ITimeslotDependentIdentifier timeslotIdentifier ?
+                timeslotIdentifier.getTimeslot() : 0;
+            return getAlias(identifier.getValue(), null, timeslot);
+        }
 
-            //An alias limited to the identifier's timeslot takes precedence over an alias for any timeslot
-            if(identifier instanceof ITimeslotDependentIdentifier timeslotIdentifier && timeslotIdentifier.getTimeslot() > 0)
+        /**
+         * Alias for a talkgroup value, or for a fully qualified talkgroup address.
+         * @param value of the talkgroup
+         * @param fullyQualifiedAddress (wacn.system.id) for a fully qualified talkgroup, which is matched exclusively,
+         * or null.
+         */
+        public Alias getAlias(int value, String fullyQualifiedAddress)
+        {
+            return getAlias(value, fullyQualifiedAddress, 0);
+        }
+
+        /**
+         * Alias for a talkgroup value, or for a fully qualified talkgroup address.
+         * @param value of the talkgroup
+         * @param fullyQualifiedAddress (wacn.system.id) for a fully qualified talkgroup, which is matched exclusively,
+         * or null.
+         * @param timeslot the talkgroup was used on (DMR), or 0: an alias limited to that timeslot takes precedence
+         * over an alias for any timeslot.
+         */
+        public Alias getAlias(int value, String fullyQualifiedAddress, int timeslot)
+        {
+            if(fullyQualifiedAddress != null)
             {
-                Map<Integer,Alias> timeslotMap = mTimeslotTalkgroupAliasMap.get(timeslotIdentifier.getTimeslot());
+                return mFullyQualifiedTalkgroupAliasMap.get(fullyQualifiedAddress);
+            }
+
+            //Attempt to match the talkgroup value
+
+            //An alias limited to the talkgroup's timeslot takes precedence over an alias for any timeslot
+            if(timeslot > 0)
+            {
+                Map<Integer,Alias> timeslotMap = mTimeslotTalkgroupAliasMap.get(timeslot);
 
                 if(timeslotMap != null)
                 {
@@ -875,7 +948,7 @@ public class AliasList
             //Match fully qualified identifier only.
             if(identifier instanceof FullyQualifiedRadioIdentifier fqri)
             {
-                return mFullyQualifiedRadioAliasMap.get(fqri.getFullyQualifiedRadioAddress());
+                return getAlias(fqri.getValue(), fqri.getFullyQualifiedRadioAddress());
             }
 
             //Match a TETRA network specific alias first
@@ -890,8 +963,23 @@ public class AliasList
                 }
             }
 
+            return getAlias(identifier.getValue(), null);
+        }
+
+        /**
+         * Alias for a radio value, or for a fully qualified radio address.
+         * @param value of the radio
+         * @param fullyQualifiedAddress (wacn.system.id) for a fully qualified radio, which is matched exclusively, or
+         * null.
+         */
+        public Alias getAlias(int value, String fullyQualifiedAddress)
+        {
+            if(fullyQualifiedAddress != null)
+            {
+                return mFullyQualifiedRadioAliasMap.get(fullyQualifiedAddress);
+            }
+
             //Attempt to match against the radio identifier
-            int value = identifier.getValue();
 
             Alias mapValue = mRadioAliasMap.get(value);
             if(mapValue != null)

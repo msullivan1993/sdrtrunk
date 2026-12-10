@@ -26,6 +26,7 @@ public enum SettingsType
 {
     APPLICATION,
     CALIBRATION,
+    DATABASE,
     DECODE_EVENT,
     DIRECTORY,
     DUPLICATE_CALL_DETECTION,
@@ -38,5 +39,6 @@ public enum SettingsType
     RECORD,
     TALKGROUP_FORMAT,
     THINLINE_RADIO,
-    TUNER;
+    TUNER,
+    WEB;
 }

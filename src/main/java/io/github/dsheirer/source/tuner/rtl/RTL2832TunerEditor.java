@@ -64,16 +64,9 @@ public class RTL2832TunerEditor extends TunerEditor<RTL2832Tuner, RTL2832TunerCo
     @Override
     public long getMinimumTunableFrequency()
     {
-        if(hasTuner())
+        if(hasTuner() && getTuner().getController().getTunerMinimumFrequency() > 0)
         {
-            //The hardware range depends on the embedded tuner type.  Don't use getMinimumFrequency() here: that
-            //returns the user's frequency limits, which would prevent widening them or resetting to the full range.
-            long frequency = getTuner().getController().getHardwareMinimumFrequency();
-
-            if(frequency > 0)
-            {
-                return frequency;
-            }
+            return getTuner().getController().getTunerMinimumFrequency();
         }
 
         return R8xTunerConfiguration.MINIMUM_TUNABLE_FREQUENCY_HZ;
@@ -82,16 +75,9 @@ public class RTL2832TunerEditor extends TunerEditor<RTL2832Tuner, RTL2832TunerCo
     @Override
     public long getMaximumTunableFrequency()
     {
-        if(hasTuner())
+        if(hasTuner() && getTuner().getController().getTunerMaximumFrequency() > 0)
         {
-            //The hardware range depends on the embedded tuner type.  Don't use getMaximumFrequency() here: that
-            //returns the user's frequency limits, which would prevent widening them or resetting to the full range.
-            long frequency = getTuner().getController().getHardwareMaximumFrequency();
-
-            if(frequency > 0)
-            {
-                return frequency;
-            }
+            return getTuner().getController().getTunerMaximumFrequency();
         }
 
         return R8xTunerConfiguration.MAXIMUM_TUNABLE_FREQUENCY_HZ;

@@ -22,11 +22,15 @@ import io.github.dsheirer.alias.AliasList;
 import io.github.dsheirer.audio.codec.mbe.ImbeAudioModule;
 import io.github.dsheirer.audio.squelch.SquelchState;
 import io.github.dsheirer.audio.squelch.SquelchStateEvent;
+import io.github.dsheirer.identifier.Identifier;
 import io.github.dsheirer.message.IMessage;
 import io.github.dsheirer.module.decode.config.AccessCodeFilter;
+import io.github.dsheirer.module.decode.p25.phase1.P25P1DataUnitID;
 import io.github.dsheirer.module.decode.p25.phase1.P25P1NacGate;
 import io.github.dsheirer.module.decode.p25.phase1.message.P25P1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.hdu.HDUMessage;
+import io.github.dsheirer.module.decode.p25.phase1.message.lc.LinkControlWord;
+import io.github.dsheirer.module.decode.p25.phase1.message.ldu.EncryptionSyncParameters;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU1Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDU2Message;
 import io.github.dsheirer.module.decode.p25.phase1.message.ldu.LDUMessage;
@@ -40,6 +44,16 @@ public class P25P1AudioModule extends ImbeAudioModule
 {
     private boolean mEncryptedCall = false;
     private boolean mEncryptedCallStateEstablished = false;
+    private Object mTalker;
+
+    //Phantom TDU suppression, matching P25P1DecoderState.  On LSM simulcast the framer can decode a TDU at an LDU
+    //boundary in the middle of a continuous voice stream.  A TDU that arrives while voice is flowing is held: if the
+    //next message is an LDU, the TDU was phantom and the transmission continues in the same audio segment.  Anything
+    //else (another TDU/TDULC, HDU, TSBK, or an LDU after a hold older than PENDING_TDU_MAX_HOLD_MS) ends it.
+    private static final long PENDING_TDU_VOICE_WINDOW_MS = 500;
+    private static final long PENDING_TDU_MAX_HOLD_MS = 1000;
+    private long mPendingTDUTimestamp = -1;
+    private long mLastLDUTimestamp;
 
     private SquelchStateListener mSquelchStateListener = new SquelchStateListener();
     private List<LDUMessage> mCachedLDUMessages = new ArrayList<>();
@@ -76,6 +90,7 @@ public class P25P1AudioModule extends ImbeAudioModule
     @Override
     public void reset()
     {
+        endTransmission();
         getIdentifierCollection().clear();
         mNacGate.reset();
     }
@@ -87,10 +102,14 @@ public class P25P1AudioModule extends ImbeAudioModule
 
     /**
      * Processes call header (HDU) and voice frame (LDU1/LDU2) messages to decode audio and to determine the
-     * encrypted audio status of a call event. Only the HDU and LDU2 messages convey encrypted call status. If an
-     * LDU1 message is received without a preceding HDU message, then the LDU1 message is cached until the first
-     * LDU2 message is received and the encryption state can be determined. Both the LDU1 and the LDU2 message are
-     * then processed for audio if the call is unencrypted.
+     * encrypted audio status of each transmission. Only the HDU and LDU2 messages convey encrypted audio status, and
+     * the most recent one decides. If an LDU1 message is received before the encrypted audio status is known (ie
+     * without the HDU), then the LDU1 message is cached until the next LDU2 message determines the status. Both the
+     * LDU1 and the LDU2 message are then processed for audio if the transmission is unencrypted.
+     *
+     * A transmission ends with a terminator (TDU or TDULC), with an HDU that starts the next transmission, or with a
+     * different talking radio in the LDU1 link control, so that a missed terminator doesn't carry the encrypted audio
+     * status over to the next transmission.
      */
     public void receive(IMessage message)
     {
@@ -102,51 +121,119 @@ public class P25P1AudioModule extends ImbeAudioModule
 
         if(hasAudioCodec())
         {
-            if(mEncryptedCallStateEstablished)
+            if(mPendingTDUTimestamp >= 0 && message instanceof P25P1Message next)
             {
-                if(message instanceof LDUMessage ldu)
+                boolean voice = next.getDUID() == P25P1DataUnitID.LOGICAL_LINK_DATA_UNIT_1 ||
+                    next.getDUID() == P25P1DataUnitID.LOGICAL_LINK_DATA_UNIT_2;
+                boolean phantom = voice && (next.getTimestamp() - mPendingTDUTimestamp) <= PENDING_TDU_MAX_HOLD_MS;
+                mPendingTDUTimestamp = -1;
+
+                if(!phantom)
                 {
-                    processAudio(ldu);
+                    endTransmission();
                 }
             }
-            else
+
+            if(message instanceof HDUMessage hdu)
             {
-                if(message instanceof HDUMessage hdu && hdu.isValid())
+                if(hdu.isValid())
                 {
+                    endTransmission();
                     mEncryptedCallStateEstablished = true;
                     mEncryptedCall = hdu.getHeaderData().isEncryptedAudio();
                 }
-                else if(message instanceof LDU1Message ldu1)
+            }
+            else if(message instanceof LDU1Message ldu1)
+            {
+                mLastLDUTimestamp = ldu1.getTimestamp();
+                updateTalker(ldu1.getLinkControlWord());
+
+                if(mEncryptedCallStateEstablished)
                 {
-                    //When we receive an LDU1 message without first receiving the HDU message, cache the LDU1 Message
-                    //until we can determine the encrypted call state from the next LDU2 message
+                    processAudio(ldu1);
+                }
+                else
+                {
+                    //Cache the LDU1 until the next LDU2 determines the encrypted audio status
                     mCachedLDUMessages.add(ldu1);
                 }
-                else if(message instanceof LDU2Message ldu2)
+            }
+            else if(message instanceof LDU2Message ldu2)
+            {
+                mLastLDUTimestamp = ldu2.getTimestamp();
+                EncryptionSyncParameters esp = ldu2.getEncryptionSyncParameters();
+
+                if(esp != null && esp.isValid())
                 {
-                    if(ldu2.getEncryptionSyncParameters().isValid())
+                    mEncryptedCallStateEstablished = true;
+                    mEncryptedCall = esp.isEncryptedAudio();
+                }
+
+                if(mEncryptedCallStateEstablished)
+                {
+                    for(LDUMessage cachedLdu : mCachedLDUMessages)
                     {
-                        mEncryptedCallStateEstablished = true;
-                        mEncryptedCall = ldu2.getEncryptionSyncParameters().isEncryptedAudio();
+                        processAudio(cachedLdu);
                     }
 
-                    if(mEncryptedCallStateEstablished)
-                    {
-                        for(LDUMessage cachedLdu : mCachedLDUMessages)
-                        {
-                            processAudio(cachedLdu);
-                        }
-
-                        mCachedLDUMessages.clear();
-                        processAudio(ldu2);
-                    }
-                    else
-                    {
-                        mCachedLDUMessages.add(ldu2);
-                    }
+                    mCachedLDUMessages.clear();
+                    processAudio(ldu2);
+                }
+                else
+                {
+                    mCachedLDUMessages.add(ldu2);
+                }
+            }
+            else if(message instanceof P25P1Message p1 &&
+                    (p1.getDUID() == P25P1DataUnitID.TERMINATOR_DATA_UNIT ||
+                     p1.getDUID() == P25P1DataUnitID.TERMINATOR_DATA_UNIT_LINK_CONTROL))
+            {
+                if(p1.getDUID() == P25P1DataUnitID.TERMINATOR_DATA_UNIT && mLastLDUTimestamp > 0 &&
+                    (p1.getTimestamp() - mLastLDUTimestamp) <= PENDING_TDU_VOICE_WINDOW_MS)
+                {
+                    mPendingTDUTimestamp = p1.getTimestamp(); //Hold - may be phantom
+                }
+                else
+                {
+                    endTransmission();
                 }
             }
         }
+    }
+
+    /**
+     * Ends the current transmission when the link control identifies a different talking radio.  The new talker's
+     * audio then waits for its first valid LDU2 encryption sync, as for any transmission without an HDU.
+     * @param lcw from an LDU1, or null
+     */
+    private void updateTalker(LinkControlWord lcw)
+    {
+        Identifier radio = lcw != null ? lcw.getChannelUserRadio() : null;
+
+        if(radio != null)
+        {
+            if(mTalker != null && !mTalker.equals(radio.getValue()))
+            {
+                endTransmission();
+            }
+
+            mTalker = radio.getValue();
+        }
+    }
+
+    /**
+     * Ends the current transmission: closes the audio segment and resets the encrypted audio status for the next
+     * transmission.
+     */
+    private void endTransmission()
+    {
+        closeAudioSegment();
+        mEncryptedCallStateEstablished = false;
+        mEncryptedCall = false;
+        mCachedLDUMessages.clear();
+        mTalker = null;
+        mPendingTDUTimestamp = -1;
+        mLastLDUTimestamp = 0;
     }
 
     /**
@@ -186,10 +273,7 @@ public class P25P1AudioModule extends ImbeAudioModule
         {
             if(event.getSquelchState() == SquelchState.SQUELCH)
             {
-                closeAudioSegment();
-                mEncryptedCallStateEstablished = false;
-                mEncryptedCall = false;
-                mCachedLDUMessages.clear();
+                endTransmission();
             }
         }
     }
