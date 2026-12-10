@@ -69,6 +69,22 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     private volatile String mSampleDropMonitorTunerName;
 
     /**
+     * A tuner counts as frequency-limited when the user's minimum/maximum limits span no more than this fraction of
+     * the hardware's tunable range.  A ratio (rather than an exact compare) tolerates tuner editors whose 'full range'
+     * values differ slightly from the controller's hardware constants.
+     */
+    public static final double FREQUENCY_LIMITED_SPAN_RATIO = 0.5;
+
+    //Hardware tunable range, as set by the tuner implementation (not the user's frequency limits).  Zero when unknown.
+    //Guarded by mLock for writes.
+    private long mHardwareMinimumFrequency;
+    private long mHardwareMaximumFrequency;
+
+    //Cached result for hasFrequencyLimits(), updated under mLock whenever the hardware range or limits change, so that
+    //the tuner manager can read it during channel allocation without contending for the tuner lock.
+    private volatile boolean mFrequencyLimited;
+
+    /**
      * Abstract tuner controller class.  The tuner controller manages frequency bandwidth and currently tuned channels
      * that are being fed samples from the tuner.
      * @param tunerErrorListener to monitor errors produced from this tuner controller
@@ -157,14 +173,112 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     }
 
     /**
-     * Updates the frequency controller with the new minimum and maximum values.
+     * Updates the frequency controller with the new hardware minimum and maximum values.  Tuner implementations use
+     * this to declare the hardware tunable range.  User-defined frequency limits must use
+     * {@link #setFrequencyLimits(long, long)} instead so that the hardware range is preserved.
      * @param minimum frequency Hertz
      * @param maximum frequency Hertz
      */
     public void setFrequencyExtents(long minimum, long maximum)
     {
-        mFrequencyController.setMinimumFrequency(minimum);
-        mFrequencyController.setMaximumFrequency(maximum);
+        setMinimumFrequency(minimum);
+        setMaximumFrequency(maximum);
+    }
+
+    /**
+     * Applies user-defined frequency limits (tuner editor Min/Max fields or the saved tuner configuration).  Unlike
+     * {@link #setFrequencyExtents(long, long)} this does not change the recorded hardware tunable range.
+     * @param minimum frequency Hertz, ignored when zero or negative
+     * @param maximum frequency Hertz, ignored when zero or negative
+     */
+    public void setFrequencyLimits(long minimum, long maximum)
+    {
+        try
+        {
+            getLock().lock();
+
+            if(minimum > 0)
+            {
+                mFrequencyController.setMinimumFrequency(minimum);
+            }
+
+            if(maximum > 0)
+            {
+                mFrequencyController.setMaximumFrequency(maximum);
+            }
+
+            updateFrequencyLimited();
+        }
+        finally
+        {
+            getLock().unlock();
+        }
+    }
+
+    /**
+     * Indicates if the user has restricted this tuner to a frequency range that is meaningfully narrower than the
+     * hardware's tunable range (e.g. 450-460 MHz on a 24-1800 MHz tuner).  Used by the tuner manager to prefer
+     * dedicated (frequency-limited) tuners over general purpose tuners when allocating channels.
+     *
+     * Note: this does not acquire the tuner lock, so it is safe to call for every tuner during channel allocation.
+     * @return true if frequency-limited
+     */
+    public boolean hasFrequencyLimits()
+    {
+        return mFrequencyLimited;
+    }
+
+    /**
+     * Hardware minimum tunable frequency as declared by the tuner implementation, independent of the user's
+     * frequency limits.
+     * @return minimum frequency in Hertz, or zero if not declared
+     */
+    public long getHardwareMinimumFrequency()
+    {
+        try
+        {
+            getLock().lock();
+            return mHardwareMinimumFrequency;
+        }
+        finally
+        {
+            getLock().unlock();
+        }
+    }
+
+    /**
+     * Hardware maximum tunable frequency as declared by the tuner implementation, independent of the user's
+     * frequency limits.
+     * @return maximum frequency in Hertz, or zero if not declared
+     */
+    public long getHardwareMaximumFrequency()
+    {
+        try
+        {
+            getLock().lock();
+            return mHardwareMaximumFrequency;
+        }
+        finally
+        {
+            getLock().unlock();
+        }
+    }
+
+    /**
+     * Recalculates the cached frequency limited state.  Must be invoked while holding the tuner lock.
+     */
+    private void updateFrequencyLimited()
+    {
+        long hardwareSpan = mHardwareMaximumFrequency - mHardwareMinimumFrequency;
+
+        if(mHardwareMinimumFrequency <= 0 || hardwareSpan <= 0)
+        {
+            mFrequencyLimited = false;
+            return;
+        }
+
+        long limitSpan = mFrequencyController.getMaximumFrequency() - mFrequencyController.getMinimumFrequency();
+        mFrequencyLimited = limitSpan > 0 && limitSpan <= (long)(hardwareSpan * FREQUENCY_LIMITED_SPAN_RATIO);
     }
 
     protected void dispose()
@@ -266,14 +380,8 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
             }
         }
 
-        if(config.getMinimumFrequency() > 0)
-        {
-            setMinimumFrequency(config.getMinimumFrequency());
-        }
-        if(config.getMaximumFrequency() > 0)
-        {
-            setMaximumFrequency(config.getMaximumFrequency());
-        }
+        //User-defined limits - these must not overwrite the recorded hardware tunable range
+        setFrequencyLimits(config.getMinimumFrequency(), config.getMaximumFrequency());
         setFrequencyCorrection(config.getFrequencyCorrection());
         getTunerFrequencyErrorManager().setEnabled(config.getAutoPPMCorrectionEnabled());
     }
@@ -438,7 +546,8 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     }
 
     /**
-     * Sets the minimum tunable frequency
+     * Sets the hardware minimum tunable frequency.  Tuner implementations call this to declare the hardware range.
+     * For user-defined limits, use {@link #setFrequencyLimits(long, long)}.
      * @param minimum frequency in Hertz
      */
     public void setMinimumFrequency(long minimum)
@@ -446,7 +555,9 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
         try
         {
             getLock().lock();
+            mHardwareMinimumFrequency = minimum;
             mFrequencyController.setMinimumFrequency(minimum);
+            updateFrequencyLimited();
         }
         finally
         {
@@ -476,7 +587,8 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
     }
 
     /**
-     * Sets the maximum tunable frequency
+     * Sets the hardware maximum tunable frequency.  Tuner implementations call this to declare the hardware range.
+     * For user-defined limits, use {@link #setFrequencyLimits(long, long)}.
      * @param maximum in Hertz
      */
     public void setMaximumFrequency(long maximum)
@@ -484,7 +596,9 @@ public abstract class TunerController implements Tunable, ISourceEventProcessor,
         try
         {
             getLock().lock();
+            mHardwareMaximumFrequency = maximum;
             mFrequencyController.setMaximumFrequency(maximum);
+            updateFrequencyLimited();
         }
         finally
         {

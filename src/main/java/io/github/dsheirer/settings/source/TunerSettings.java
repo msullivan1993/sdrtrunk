@@ -1,6 +1,6 @@
 /*
  * *****************************************************************************
- * Copyright (C) 2014-2022 Dennis Sheirer
+ * Copyright (C) 2014-2026 Dennis Sheirer
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -35,12 +35,14 @@ public class TunerSettings extends AbstractSettings
     public static final ChannelizerType DEFAULT_CHANNELIZER_TYPE = ChannelizerType.POLYPHASE;
     public static final RspDuoSelectionMode DEFAULT_RSP_DUO_TUNER_MODE = RspDuoSelectionMode.DUAL;
     public static final boolean DEFAULT_CHANNEL_SIGNAL_LEVEL = false;
+    public static final TunerAllocationMode DEFAULT_TUNER_ALLOCATION_MODE = TunerAllocationMode.ANY;
     private final static Logger mLog = LoggerFactory.getLogger(TunerSettings.class);
 
     private ChannelizerType mChannelizerType;
     private RspDuoSelectionMode mRspDuoSelectionMode;
     //Changed on the JavaFX thread and read on the channel sample threads
     private volatile Boolean mChannelSignalLevel;
+    private volatile TunerAllocationMode mTunerAllocationMode;
 
     /**
      * Constructs a tuner setting with the update listener
@@ -141,6 +143,33 @@ public class TunerSettings extends AbstractSettings
     {
         mChannelSignalLevel = enabled;
         Setting.TUNER_CHANNEL_SIGNAL_LEVEL.putBoolean(enabled);
+        notifySettingsUpdated();
+    }
+
+    /**
+     * Tuner allocation mode - controls whether channels are allocated to frequency-limited tuners before
+     * general purpose (unlimited) tuners.
+     * @return mode or a default value of ANY
+     */
+    public TunerAllocationMode getTunerAllocationMode()
+    {
+        if(mTunerAllocationMode == null)
+        {
+            String mode = Setting.TUNER_ALLOCATION_MODE.get(DEFAULT_TUNER_ALLOCATION_MODE.name());
+            mTunerAllocationMode = TunerAllocationMode.fromValue(mode);
+        }
+
+        return mTunerAllocationMode;
+    }
+
+    /**
+     * Sets the tuner allocation mode.  Takes effect for the next channel allocation; no restart is required.
+     * @param mode to use
+     */
+    public void setTunerAllocationMode(TunerAllocationMode mode)
+    {
+        mTunerAllocationMode = mode;
+        Setting.TUNER_ALLOCATION_MODE.put(mTunerAllocationMode.name());
         notifySettingsUpdated();
     }
 }
