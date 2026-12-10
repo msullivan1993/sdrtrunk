@@ -15,15 +15,13 @@
  ******************************************************************************/
 package io.github.dsheirer.module.decode.passport;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
 import io.github.dsheirer.module.decode.DecoderType;
-import io.github.dsheirer.module.decode.config.DecodeConfiguration;
-import io.github.dsheirer.source.tuner.channel.ChannelSpecification;
+import io.github.dsheirer.module.decode.config.DecodeConfigFMDemodulator;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-public class DecodeConfigPassport extends DecodeConfiguration
+public class DecodeConfigPassport extends DecodeConfigFMDemodulator
 {
     public DecodeConfigPassport()
     {
@@ -33,15 +31,5 @@ public class DecodeConfigPassport extends DecodeConfiguration
     public DecoderType getDecoderType()
     {
         return DecoderType.PASSPORT;
-    }
-
-    /**
-     * Source channel specification for this decoder
-     */
-    @JsonIgnore
-    @Override
-    public ChannelSpecification getChannelSpecification()
-    {
-        return new ChannelSpecification(25000.0, 12500, 6000.0, 7000.0);
     }
 }
