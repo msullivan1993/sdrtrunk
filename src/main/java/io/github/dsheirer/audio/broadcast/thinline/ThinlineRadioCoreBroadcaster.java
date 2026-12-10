@@ -413,7 +413,7 @@ public class ThinlineRadioCoreBroadcaster extends AbstractAudioBroadcaster<Thinl
             return false;
         }
         held.stage = Stage.DONE;
-        held.recording.removePendingReplay();
+        held.recording.release(this);
         return true;
     }
 
@@ -542,7 +542,7 @@ public class ThinlineRadioCoreBroadcaster extends AbstractAudioBroadcaster<Thinl
         held.stage = Stage.DONE;
         mHeld.remove(recordingId);
         BY_RECORDING.remove(recordingId);
-        held.recording.removePendingReplay();
+        held.recording.release(this);
     }
 
     private ObjectNode baseReport(String type, String recordingId, IdentifierCollection identifiers, long start, long duration)

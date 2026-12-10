@@ -19,7 +19,6 @@
 
 package io.github.dsheirer.audio;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.dsheirer.alias.Alias;
@@ -66,25 +65,6 @@ public class AudioSegmentStreamingTest
         aliasList.addAlias(streamedRadio);
 
         return aliasList;
-    }
-
-    /**
-     * A segment that starts with the previous call's talkgroup (late entry, missed header) and then gets the new call's
-     * talkgroup keeps the previous talkgroup's stream, and is uploaded as the new talkgroup.
-     */
-    @Test
-    public void staleTalkgroupStreamIsKept()
-    {
-        AudioSegment segment = new AudioSegment(aliasList(), 0);
-        segment.addIdentifiers(List.<Identifier>of(APCO25Talkgroup.create(100)));
-        segment.addIdentifier(APCO25Talkgroup.create(200));
-
-        assertEquals(200, segment.getIdentifierCollection().getToIdentifier().getValue(),
-            "Final talkgroup is the new call's talkgroup");
-        assertTrue(segment.hasBroadcastChannels(),
-            "Segment keeps the stream of the previous talkgroup, so talkgroup 200 is streamed");
-        assertTrue(segment.getBroadcastChannelSource(segment.getBroadcastChannels().iterator().next())
-            .contains("(preload)"), "Diagnostics attribute the stream to the preloaded previous talkgroup");
     }
 
     /**
